@@ -41,14 +41,15 @@ Also see: `src/services/gateway/cache-service.ts` for the current in-memory adap
 Risk if wrong: Stale or cross-client responses can leak data.
 
 ## Load balancing
-Where to look: `src/services/gateway/load-balancer-service.ts` — `selectRoundRobinNode()` keeps a per-service cursor.
+Where to look: `src/services/gateway/load-balancer-service.ts` — `selectRoundRobinNode()` keeps a per-service cursor in process memory (line 15). It ignores `UpstreamNode.weight` (`prisma/schema.prisma:111`) even though nodes arrive ordered by weight (`src/repositories/upstream-service-repository.ts:117`).
 Also see: `src/repositories/upstream-service-repository.ts` for `listActiveNodesForService()`.
 Risk if wrong: Traffic hot-spots one node and failover becomes ineffective.
 
 ## Circuit breaker
-Where to look: `src/services/gateway/circuit-breaker-service.ts` — `assertCircuitAllowsRequest()`, `recordCircuitFailure()`, and `markHalfOpenProbe()`.
+Where to look: `src/services/gateway/circuit-breaker-service.ts` — `assertCircuitAllowsRequest()` (lines 17-35), `recordCircuitSuccess()` (37-49), `recordCircuitFailure()` (51-75), `moveCircuitToHalfOpen()` (77-87), and `consumeHalfOpenProbe()` (89-99). The OPEN -> HALF_OPEN move is triggered from `src/services/gateway/gateway-execution-service.ts:230-234`.
 Also see: `src/repositories/circuit-breaker-repository.ts` for persistence of breaker state.
 Risk if wrong: The gateway either hammers failing upstreams or stays open forever.
+Known gap: `recordCircuitFailure()` computes the next count from the row loaded at the start of the request (line 60), so concurrent failures can be under-counted, and the half-open probe gate at `gateway-execution-service.ts:258-261` is check-then-set, so two concurrent requests can both act as the probe.
 
 ## Metrics and operational read models
 Where to look: `src/repositories/gateway-metrics-repository.ts` — `createGatewayRequestLog()`, `getDashboardSnapshot()`, and `getMetricSnapshots()`.
@@ -56,6 +57,6 @@ Also see: `src/app/metrics/page.tsx` for how the admin UI consumes that read mod
 Risk if wrong: Operators make decisions on incomplete or misleading runtime data.
 
 ## API key issuance and storage
-Where to look: `src/services/admin/gateway-client-service.ts` — `issueGatewayClient()` generates the one-time key and stores only `apiKeyHash`.
+Where to look: `src/services/admin/gateway-client-service.ts` — `issueGatewayClient()` generates the one-time key and stores only `apiKeyHash`. Caveat: it returns the full created row (lines 72-75), and `createGatewayClient()` in `src/repositories/gateway-client-repository.ts:74-90` does not exclude `apiKeyHash`, so the hash is included in the `POST /api/admin/clients` response.
 Also see: `src/lib/auth/password.ts` for the shared hashing and verification helpers.
 Risk if wrong: Plaintext credential storage or route entitlement mistakes expand blast radius immediately.

@@ -8,6 +8,14 @@ Service-scope authorization is explicit and separate from role checks. `buildAdm
 
 Gateway client auth is intentionally separate from admin auth. `executeGatewayRequest()` in `src/services/gateway/gateway-execution-service.ts` reads `x-client-key` and `x-api-key`, looks up the entitled client through `findGatewayClientForAuth()` in `src/repositories/gateway-client-repository.ts`, and verifies the hashed key with `verifyPassword()` from `src/lib/auth/password.ts`. Route scopes are enforced in the same service by checking that the client’s `allowedScopes` overlap with the route’s `allowedScopes`.
 
+Gaps a reviewer should know about:
+
+- Inbound headers, including `x-client-key` and `x-api-key`, are forwarded unchanged to the upstream node (`src/services/gateway/upstream-proxy-service.ts:26`), so every upstream sees the client's plaintext key.
+- Routes with `requiresAuth: false` skip client lookup, which also skips rate limiting (`gateway-execution-service.ts:188`) and caching (line 276).
+- `issueGatewayClient()` returns the full created client row, including `apiKeyHash` (`src/services/admin/gateway-client-service.ts:72-75`).
+- `src/app/clients/page.tsx:11` loads `listUsers()` without any scope, so every role that can open the clients page sees all admin users' emails and roles.
+- Sessions cannot be revoked: logout deletes the cookie (`src/lib/auth/session.ts:81-84`) but a copied cookie stays valid until `expiresAt` (8 hours, line 18). Role changes do take effect immediately because `requireCurrentAdmin()` re-reads the user (`src/services/auth/auth-service.ts:55`), ignoring the role stored in the cookie.
+
 Multi-tenancy is not first-class in this codebase. The realistic boundary here is service ownership rather than tenant isolation. To add tenants later, you would:
 
 - Add `tenantId` to tenant-owned models in `prisma/schema.prisma`, especially `UpstreamService`, `GatewayRoute`, `GatewayClient`, and `GatewayRequestLog`.

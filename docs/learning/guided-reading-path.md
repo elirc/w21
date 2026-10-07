@@ -5,6 +5,7 @@
 **What to look for:** The route is intentionally thin and delegates immediately to `executeGatewayRequest()`.
 **What to trace:** It calls `src/services/gateway/gateway-execution-service.ts`, which then fans out into repositories and helper services.
 **What a junior would likely miss:** The route should not accumulate gateway logic just because it is the HTTP entry point.
+**Known bug to spot:** line 11 is `return executeGatewayRequest(routeKey, request);` inside a `try` with no `await`. The returned promise settles after the `try` has exited, so `AppError` and `ZodError` thrown by the service never reach the `catch` at lines 12-22. Every intended 400/401/403/404/502/503 surfaces as an unhandled route error instead; only the 429 path, which *returns* a response (`gateway-execution-service.ts:210-222`), is unaffected. Fix: `return await`.
 
 ## Step 2 — src/services/gateway/gateway-execution-service.ts
 **Why read this:** This file shows how a senior engineer composes a gateway pipeline without hiding the critical decisions.
@@ -20,7 +21,7 @@
 
 ## Step 4 — src/services/gateway/circuit-breaker-service.ts
 **Why read this:** This is the resilience state machine that decides when the gateway should stop calling a failing upstream.
-**What to look for:** `assertCircuitAllowsRequest()`, `recordCircuitFailure()`, and `markHalfOpenProbe()` form a real lifecycle, not just a boolean switch.
+**What to look for:** `assertCircuitAllowsRequest()`, `recordCircuitSuccess()`, `recordCircuitFailure()`, `moveCircuitToHalfOpen()`, and `consumeHalfOpenProbe()` form a real lifecycle, not just a boolean switch. Note that the OPEN -> HALF_OPEN decision is made by the caller (`gateway-execution-service.ts:230-234`), not inside this file, and that any upstream status below 500 counts as success (`gateway-execution-service.ts:317-321`).
 **What to trace:** It calls `src/repositories/circuit-breaker-repository.ts` and is called by `src/services/gateway/gateway-execution-service.ts`.
 **What a junior would likely miss:** Recovery logic matters as much as failure logic.
 
@@ -33,7 +34,7 @@
 ## Step 6 — src/lib/middleware/with-admin-access.ts
 **Why read this:** This is the reviewable authorization boundary for all admin APIs.
 **What to look for:** Session lookup, capability check, and error normalization all happen before business logic.
-**What to trace:** It calls `src/services/auth/auth-service.ts` and `src/lib/auth/permissions.ts`, and is used by `src/app/api/admin/services/route.ts`, `src/app/api/admin/routes/route.ts`, `src/app/api/admin/clients/route.ts`, and `src/app/api/admin/metrics/route.ts`.
+**What to trace:** It calls `src/services/auth/auth-service.ts` and `src/lib/auth/permissions.ts`, and is used by `src/app/api/admin/services/route.ts`, `src/app/api/admin/routes/route.ts`, `src/app/api/admin/routes/[routeId]/status/route.ts`, `src/app/api/admin/clients/route.ts`, and `src/app/api/admin/metrics/route.ts`.
 **What a junior would likely miss:** Input parsing after auth is cheaper and safer than parsing first and rejecting later.
 
 ## Step 7 — src/services/auth/auth-service.ts
@@ -56,9 +57,9 @@
 
 ## Step 10 — src/repositories/gateway-route-repository.ts
 **Why read this:** This file separates admin-facing route reads from live gateway route lookup.
-**What to look for:** `findGatewayRouteForExecution()` is intentionally narrower than `findAccessibleRouteById()`.
+**What to look for:** `findGatewayRouteForExecution()` (lines 133-153) is a different query from `findAccessibleRouteById()` (lines 61-74): it filters by `routeKey`, `method`, and status `ACTIVE`/`DEGRADED` instead of by actor scope. It is not narrower in shape, though — it includes `service`, `policies`, `circuitBreaker`, and every `clients` join row *with the nested client* (lines 142-151), and `executeGatewayRequest()` never reads `route.clients` (it re-queries the client in `findGatewayClientForAuth()`).
 **What to trace:** It is called by `src/services/admin/gateway-route-service.ts` and `src/services/gateway/gateway-execution-service.ts`.
-**What a junior would likely miss:** Hot-path queries should avoid admin-only joins and extra shape work.
+**What a junior would likely miss:** Hot-path queries should avoid joins they do not use; the `clients` include here is one to remove.
 
 ## Step 11 — src/services/admin/gateway-route-service.ts
 **Why read this:** This is the clearest example of service-layer state transition ownership.

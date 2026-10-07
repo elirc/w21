@@ -42,16 +42,18 @@
 5. `src/lib/validation/gateway-contract.ts` — `validateGatewayContract()` validates configured request fields.
 6. `src/services/gateway/rate-limit-service.ts` — `enforceRateLimits()` evaluates the route’s policies.
 7. `src/repositories/rate-limit-counter-repository.ts` — `findCounterByPolicyAndSubject()` and `upsertCounter()` read/write algorithm state.
-8. `src/services/gateway/gateway-execution-service.ts` — `logGatewayOutcome()` records `RATE_LIMITED`.
-9. Returns `429` with `Retry-After`.
+8. `src/services/gateway/gateway-execution-service.ts:195-208` — `logGatewayOutcome()` records `RATE_LIMITED`.
+9. Returns `429` with `Retry-After` (lines 210-222). This is the one gateway rejection that is *returned* rather than thrown, so it reaches the client as written. For sliding-window policies `Retry-After` is always the full `windowSeconds` (`rate-limit-service.ts:65`), not the time until the weighted count drops.
 
 ## Flow: Gateway request short-circuited by open breaker
 1. `src/app/api/gateway/[routeKey]/route.ts` — forwards to `executeGatewayRequest()`.
 2. `src/services/gateway/gateway-execution-service.ts` — loads the route and attached `circuitBreaker`.
 3. `src/services/gateway/circuit-breaker-service.ts` — `assertCircuitAllowsRequest()` inspects `state` and `nextRetryAt`.
-4. `src/services/gateway/gateway-execution-service.ts` — aborts before node selection or upstream fetch.
-5. `src/repositories/gateway-metrics-repository.ts` — `createGatewayRequestLog()` captures the rejection path if the caller logged it.
-6. Returns `503`.
+4. `src/services/gateway/gateway-execution-service.ts:240-255` — the `catch` around `assertCircuitAllowsRequest()` always logs a `SHORT_CIRCUITED` row, then rethrows, aborting before node selection or upstream fetch.
+5. `src/repositories/gateway-metrics-repository.ts` — `createGatewayRequestLog()` persists that row.
+6. Intended: `503` "Circuit breaker is open". Because `src/app/api/gateway/[routeKey]/route.ts:11` returns the service promise without `await`, the `AppError` escapes the handler's `catch`, so the caller does not receive the mapped 503 JSON body (see `docs/architecture/request-lifecycle.md`).
+
+If `nextRetryAt` has already passed, step 3 is preceded by `moveCircuitToHalfOpen()` (`gateway-execution-service.ts:230-234`) and followed by `consumeHalfOpenProbe()` (lines 258-261), and the request goes on to the upstream as the single probe.
 
 ## Flow: Metrics page refresh
 1. `src/app/metrics/page.tsx` — server-renders initial metric data with `getMetrics(actor)`.

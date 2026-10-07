@@ -69,7 +69,7 @@ Choice: Database-backed state with swappable in-memory cache only for response c
 Why this won: It teaches durable state transitions and lets the code stay runnable without adding another service dependency.
 What junior/mid/senior engineers notice:
 - Junior: “Everything is in one stack.”
-- Mid: “Counters and breaker state are consistent across requests.”
+- Mid: “Counters and breaker state are shared across requests and instances.” (Shared, but not race-free: both `src/services/gateway/rate-limit-service.ts` and `src/services/gateway/circuit-breaker-service.ts` read and then write at the default isolation level, so concurrent requests can lose updates.)
 - Senior: “Cache can stay in memory for the demo, but resilience state cannot if you want correctness.”
 
 ## PR Slices
@@ -128,7 +128,7 @@ Only the files containing novel logic:
 - `src/app/clients/page.tsx`
 - `src/app/metrics/page.tsx`
 For the 2–3 most important files in the slice: what a reviewer should verify and approximately where in the file to look
-- `src/app/api/gateway/[routeKey]/route.ts`: Verify `AppError` and `ZodError` are normalized into HTTP responses in `handle()`.
+- `src/app/api/gateway/[routeKey]/route.ts`: Verify `AppError` and `ZodError` are normalized into HTTP responses in `handle()`. As shipped they are not: line 11 returns the service promise without `await`, so asynchronous rejections bypass the `catch`.
 - `src/app/routes/page.tsx`: Verify route status controls remain a thin UI wrapper around backend transitions.
 - `src/hooks/use-admin-metrics.ts`: Verify the query uses the admin API instead of recreating persistence logic in the client.
 One thing a junior reviewer would approve without questioning that a stronger reviewer would flag: A page component directly importing Prisma or repository code into the client path.

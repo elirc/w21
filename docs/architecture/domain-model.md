@@ -69,4 +69,4 @@ Role: Persistent resilience state. `recordCircuitFailure()` and `recordCircuitSu
 ## GatewayRequestLog
 Schema/model file: `prisma/schema.prisma` (`model GatewayRequestLog`)
 Primary service file: `src/services/gateway/gateway-execution-service.ts`
-Role: Append-only operational log. `logGatewayOutcome()` writes a record for success, validation failure, auth failure, rate limiting, and upstream errors.
+Role: Append-only operational log. `logGatewayOutcome()` (`src/services/gateway/gateway-execution-service.ts:57-85`) writes a record for success, cache hits, validation failure, auth failure, scope failure, rate limiting, short-circuiting, and upstream errors. It does not write one for an unknown route key (line 93, no route id to attach), a non-JSON body (line 160), a missing breaker row (line 227), or no active nodes (lines 266 and 272), so those failures are invisible to `getDashboardSnapshot()` and `getMetricSnapshots()`. The `REJECTED` outcome in the enum (`prisma/schema.prisma:49`) is never written.
